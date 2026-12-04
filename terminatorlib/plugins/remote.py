@@ -88,13 +88,9 @@ def vte_get_text(vte_term, start_row, start_col, end_row, end_col):
         Vte.get_minor_version()
     )
     if version < "0.72":
-        return vte_term.get_text_range(
-            start_row=start_row,
-            start_col=start_col,
-            end_row=end_row,
-            end_col=end_col, 
-            is_selected=None, 
-        )[0]
+        from terminatorlib.scrollback import legacy_get_text_range
+        return legacy_get_text_range(
+            vte_term, start_row, start_col, end_row, end_col)[0]
     return vte_term.get_text_range_format(
         format=Vte.Format.TEXT,
         start_row=start_row,

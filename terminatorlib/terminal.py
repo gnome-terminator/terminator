@@ -239,13 +239,14 @@ class Terminal(Gtk.VBox):
 
         self.vte.show()
 
-        #force to load for new window/terminal use case loading plugin
-        #and connecting signals, note the line update_url_matches also
-        #calls load_plugins, but it won't reload since already loaded
-
-        self.load_plugins(force = True)
-
+        # Plugins stay loaded. Forcing a reload here unloaded every URL
+        # handler and match_remove()'d this terminal before
+        # update_url_matches() registered them, then rebound every pane.
+        # New terminals add their own matches below, then attach_terminal
+        # lets plugins connect signals without reconstructing themselves.
+        self.load_plugins(force=False)
         self.update_url_matches()
+        plugin.PluginRegistry().attach_terminal(self)
 
         self.terminalbox = self.create_terminalbox()
         # Auto-hide the scrollbar while a fullscreen TUI (alternate
@@ -549,10 +550,11 @@ class Terminal(Gtk.VBox):
         self.scrollbar.set_no_show_all(True)
         self.cnxids.new(self._vadjustment, 'changed', self.sync_scrollbar)
         self._debug_last_vadjustment = None
+        # One id per signal. A second connect logs "already has a handler"
+        # and orphans the first id, so the trace and the reflow correction
+        # share this callback.
         self.cnxids.new(self._vadjustment, 'value-changed',
                         self._on_vadjustment_value_changed)
-        self.cnxids.new(self._vadjustment, 'value-changed',
-                        self._on_scroll_value_changed)
         self.cnxids.new(self.scrollbar, 'change-value',
                         self._on_scrollbar_user_scroll)
         self._scroll_sample = None
@@ -568,6 +570,11 @@ class Terminal(Gtk.VBox):
         return(terminalbox)
 
     def _on_vadjustment_value_changed(self, adjustment):
+        """Trace the viewport, then correct a reflow that jumped to the top."""
+        self._trace_vadjustment(adjustment)
+        self._on_scroll_value_changed(adjustment)
+
+    def _trace_vadjustment(self, adjustment):
         """Trace actual viewport moves without changing their behavior."""
         try:
             state = (float(adjustment.get_value()),

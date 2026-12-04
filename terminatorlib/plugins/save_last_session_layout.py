@@ -26,6 +26,7 @@ class SaveLastSessionLayout(plugin.Plugin):
 
     def __init__(self):
       dbg("SaveLastSessionLayout Init")
+      self._attached_terms = set()
       self.connect_signals()
 
     #not used, but capability can be used to load automatically
@@ -60,20 +61,19 @@ class SaveLastSessionLayout(plugin.Plugin):
         signal.signal(signal.SIGCHLD, self.signal_handler)
         signal.signal(signal.SIGHUP,  self.signal_handler)
 
-        n = 0
         for term in Terminator().terminals:
-            dbg("SaveLastSessionLayout connect_signals to term num:(%d)" % n)
-            n = n + 1
-            # event close-term works, and does not require an additional
-            # event but has a race condition when
-            # there is only one terminal we are unable to get the
-            # describe_layout section
+            self.attach_terminal(term)
 
-            #term.connect('close-term', self.close, None)
-            term.connect('pre-close-term', self.close, None)
-
-            #Can connect signal from terminal
-            #term.connect('load-layout', self.load_session_layout, None)
+    def attach_terminal(self, terminal):
+        if terminal in self._attached_terms:
+            return
+        dbg("SaveLastSessionLayout connect_signals to term num:(%d)" %
+            len(self._attached_terms))
+        # pre-close-term fires while this terminal is still in the layout.
+        # close-term runs after it has been removed, so a last terminal
+        # can no longer describe the layout.
+        terminal.connect('pre-close-term', self.close, None)
+        self._attached_terms.add(terminal)
 
     def close(self, term, event, arg1 = None):
         if (self.emit_close_count == 0):

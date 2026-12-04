@@ -142,6 +142,7 @@ class CustomCommandsMenu(plugin.MenuItem):
       config = Config()
       sections = config.plugin_get_config(self.__class__.__name__)
 
+      self.windows = []
       self.connect_signals()
       self.keyb = KeyBindUtil(config)
       self.keyb.bindkey_check_config(
@@ -184,9 +185,20 @@ class CustomCommandsMenu(plugin.MenuItem):
               [PluginBmkDesc , PluginActBmk, "<Shift><Alt>b"])
 
     def connect_signals(self):
-      self.windows = Terminator().get_windows()
-      for window in self.windows:
-        window.connect('key-press-event', self.on_keypress)
+      if not isinstance(getattr(self, 'windows', None), list):
+          self.windows = []
+      for terminal in Terminator().terminals:
+          self.attach_terminal(terminal)
+
+    def attach_terminal(self, _terminal):
+      """Connect key-press on windows opened after this plugin loaded."""
+      if not isinstance(getattr(self, 'windows', None), list):
+          self.windows = []
+      for window in Terminator().get_windows():
+          if window in self.windows:
+              continue
+          window.connect('key-press-event', self.on_keypress)
+          self.windows.append(window)
 
     def get_last_exe_cmd(self, on_done):
         self._cancel_last_cmd_watch()

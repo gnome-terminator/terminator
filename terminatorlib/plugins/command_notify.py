@@ -41,6 +41,10 @@ class CommandNotify(plugin.Plugin):
         Notify.init('TerminatorX')
         return None
 
+    def attach_terminal(self, _terminal):
+        """Watch a terminal created after this plugin loaded."""
+        self.update_watched()
+
     def update_watched(self):
         """Updates the list of watched terminals"""
         new_watched = set()

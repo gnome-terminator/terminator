@@ -1,4 +1,4 @@
-# 验收：TX-04.1、TX-04.3、TX-06.3。
+# 验收：TX-04.1、TX-04.3、TX-06.3、TX-12.1、TX-12.2。
 """Tests for terminal context menu actions."""
 
 import os
@@ -856,3 +856,149 @@ def test_auto_font_check_is_on_the_terminal_menu_and_the_full_menu():
     finally:
         for key, value in old.items():
             cfg[key] = value
+
+
+def _folder_term(cwd):
+    class Vte(object):
+        def get_has_selection(self):
+            return False
+
+        def get_input_enabled(self):
+            return True
+
+    class Bar(object):
+        def get_property(self, _name):
+            return False
+
+    class Titlebar(object):
+        @staticmethod
+        def get_visible():
+            return True
+
+    class Top(object):
+        def get_child(self):
+            return None
+
+        def has_multiple_terms(self):
+            return False
+
+    class Term(object):
+        is_held_open = False
+        matches = {}
+        vte = Vte()
+        scrollbar = Bar()
+        titlebar = Titlebar()
+
+        def is_zoomed(self):
+            return False
+
+        def get_profile(self):
+            return 'default'
+
+        def get_cwd(self):
+            return cwd
+
+        def get_parent(self):
+            return None
+
+        def emit(self, *_args):
+            pass
+
+        def get_toplevel(self):
+            return Top()
+
+        def maximise(self, *_args):
+            pass
+
+        def zoom(self, *_args):
+            pass
+
+        def populate_group_menu(self):
+            return Gtk.Menu()
+
+        def set_auto_font_scale_enabled(self, _enabled):
+            pass
+
+    return Term()
+
+
+def test_open_folder_is_on_both_menus_and_opens_the_directory(monkeypatch, tmp_path):
+    """TX-12.1: both menus hand this pane's directory to the file manager."""
+    from terminatorlib.translation import _
+    import terminatorlib.terminal_popup_menu as popup_mod
+
+    opened = []
+    monkeypatch.setattr(
+        popup_mod, 'open_directory',
+        lambda path: opened.append(path) or True)
+    term = _folder_term(str(tmp_path))
+    label = _('Open in _Folder')
+    short = _capture_popup(term, False)
+    full = _capture_popup(term, True)
+    for menu in (short, full):
+        item = _item_with_label(menu, label)
+        assert item is not None
+        assert item.get_sensitive() is True
+        assert item.get_tooltip_text() == os.path.abspath(str(tmp_path))
+    _item_with_label(short, label).emit('activate')
+    assert opened == [os.path.abspath(str(tmp_path))]
+
+
+def test_open_folder_stays_disabled_without_a_local_directory():
+    """TX-12.2: a missing directory stays in the menu and cannot be opened."""
+    from terminatorlib.translation import _
+
+    label = _('Open in _Folder')
+    for cwd in (None, '', '/this/does/not/exist-terminator', __file__):
+        menu = _capture_popup(_folder_term(cwd), False)
+        item = _item_with_label(menu, label)
+        assert item is not None
+        assert item.get_sensitive() is False
+
+
+def test_open_directory_rejects_anything_that_is_not_a_local_directory(tmp_path):
+    """TX-12.2: only an existing directory is handed to a launcher."""
+    from terminatorlib.terminal_popup_menu import local_directory, open_directory
+
+    folder = tmp_path / 'work'
+    folder.mkdir()
+    text = tmp_path / 'note.txt'
+    text.write_text('x', encoding='utf-8')
+    calls = []
+
+    def launch(uri, path):
+        calls.append((uri, path))
+
+    assert local_directory(None) is None
+    assert local_directory('') is None
+    assert local_directory(str(text)) is None
+    assert local_directory(str(tmp_path / 'missing')) is None
+    assert local_directory(str(folder)) == os.path.abspath(str(folder))
+    assert open_directory(str(text), launch) is False
+    assert open_directory(str(tmp_path / 'missing'), launch) is False
+    assert calls == []
+    assert open_directory(str(folder), launch) is True
+    uri, path = calls[0]
+    assert path == os.path.abspath(str(folder))
+    assert uri.startswith('file://')
+    assert uri.endswith('/work')
+
+
+def test_open_directory_falls_back_to_xdg_open(monkeypatch, tmp_path):
+    """TX-12.1: a failed desktop URI launch still asks xdg-open."""
+    from terminatorlib.terminal_popup_menu import open_directory
+
+    def fail(_screen, _uri, _time):
+        raise RuntimeError('no handler')
+
+    started = []
+
+    class Proc(object):
+        def __init__(self, args):
+            started.append(list(args))
+
+    monkeypatch.setattr(Gtk, 'show_uri', fail)
+    monkeypatch.setattr(
+        'terminatorlib.terminal_popup_menu.subprocess.Popen', Proc)
+    assert open_directory(str(tmp_path)) is True
+    assert started == [['xdg-open', os.path.abspath(str(tmp_path))]]

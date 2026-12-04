@@ -2156,6 +2156,14 @@ msgstr "复制(_C)"
 msgid "_Paste"
 msgstr "粘贴(_P)"
 
+#: ../terminatorlib/terminal_popup_menu.py
+msgid "Open in _Folder"
+msgstr "在文件夹中打开(_F)"
+
+#: ../terminatorlib/terminal_popup_menu.py
+msgid "This terminal has no local directory to open."
+msgstr "当前终端没有可以打开的本地目录。"
+
 #: ../terminatorlib/terminal_popup_menu.py:206
 msgid "Set _Window Title"
 msgstr "设置窗口标题(_W)"

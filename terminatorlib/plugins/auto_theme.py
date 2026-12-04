@@ -60,8 +60,8 @@ class AutoTheme(plugin.MenuItem):
     change_cb = None
 
     conn_handle = None
-    # One apply for the process. force=True rebuilds the plugin per terminal;
-    # unload must not clear these or the idle is lost between terminals.
+    # One apply for the process. A forced reload builds a new instance;
+    # unload must not clear these or the idle is lost.
     _applied_once = False
     _apply_source = None
 

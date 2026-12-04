@@ -42,6 +42,14 @@ class Plugin(object):
         """Prepare to be unloaded"""
         pass
 
+    def attach_terminal(self, terminal):
+        """Bind a terminal created after this plugin was loaded.
+
+        Called once per new terminal. A second call for the same terminal
+        must do nothing. URL matches are added by the terminal itself.
+        """
+        return
+
 class PluginRegistry(borg.Borg):
     """Definition of a class to store plugin instances"""
     available_plugins = None
@@ -70,10 +78,22 @@ class PluginRegistry(borg.Borg):
             self.available_plugins = {}
 
     def load_plugins(self, force=False):
-        """Load all plugins present in the plugins/ directory in our module"""
-        if self.done and (not force):
-            dbg('Already loaded')
-            return
+        """Load enabled plugins from the plugins directory.
+
+        An instance that is already running stays unless force is true.
+        Creating a terminal must not unload plugins: URL handlers would
+        match_remove() on a terminal that has not registered matches yet,
+        and every existing pane would rebind. A plugin enabled after the
+        first load is still picked up on the next call.
+        """
+        if self.done and not force:
+            # Config() reconnects GSettings on every construction. A new
+            # terminal only needs the already loaded enabled-plugin list.
+            from .config import ConfigBase
+            enabled = ConfigBase().get_item('enabled_plugins', default=[]) or []
+            if all(name in self.instances for name in enabled):
+                dbg('Already loaded')
+                return
 
         dbg('loading plugins, force:(%s)' % force)
 
@@ -118,6 +138,18 @@ failed: %s' % (plugin, ex))
 
         self.done = True
 
+    def attach_terminal(self, terminal):
+        """Tell loaded plugins about one newly created terminal."""
+        for name, instance in list(self.instances.items()):
+            attach = getattr(instance, 'attach_terminal', None)
+            if not callable(attach):
+                continue
+            try:
+                attach(terminal)
+            except Exception as ex:
+                err('PluginRegistry::attach_terminal: %s failed: %s' %
+                    (name, ex))
+
     def get_plugin_instance(self, plugin):
         instance = self.instances.get(plugin, None)
         dbg('get plugin: %s instance: %s' % (plugin, instance))
@@ -129,7 +161,12 @@ failed: %s' % (plugin, ex))
         dbg('searching %d plugins \
 for %s' % (len(self.instances), capability))
         for plugin in self.instances:
-            if capability in self.instances[plugin].capabilities:
+            caps = getattr(self.instances[plugin], 'capabilities', None) or []
+            try:
+                matched = capability in caps
+            except TypeError:
+                matched = False
+            if matched:
                 result.append(self.instances[plugin])
         return result
 
@@ -197,6 +234,11 @@ class URLHandler(Plugin):
             return
         terminator = Terminator()
         for terminal in terminator.terminals:
+            # The terminal currently being constructed is already registered
+            # and does not have matches yet. Removing them is not an error.
+            matches = getattr(terminal, 'matches', None)
+            if not matches or self.handler_name not in matches:
+                continue
             terminal.match_remove(self.handler_name)
 
 # MenuItem - This is able to execute code during the construction of the

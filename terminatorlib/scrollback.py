@@ -56,6 +56,36 @@ def _vte_caps():
     return _VTE_CAPS
 
 
+def legacy_get_text_range(vte, start_row, start_col, end_row, end_col):
+    """Read a range on VTE without get_text_range_format.
+
+    PyGObject always passes a GArray for the attribute out-argument, and
+    VTE 0.68 warns about that on stderr. The text and the per-byte colours
+    are still returned. A process-wide log writer would deadlock later
+    GSettings calls, so stderr is parked only for this call. VTE 0.72+
+    uses get_text_range_format and does not come here.
+    """
+    saved = None
+    try:
+        saved = os.dup(2)
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, 2)
+        finally:
+            os.close(null)
+    except OSError:
+        saved = None
+    try:
+        return vte.get_text_range(
+            start_row, start_col, end_row, end_col, None)
+    finally:
+        if saved is not None:
+            try:
+                os.dup2(saved, 2)
+            finally:
+                os.close(saved)
+
+
 def _session_manager():
     """Return SessionManager instance or None if module A is absent."""
     try:
@@ -292,8 +322,8 @@ def export_vte_text(vte, start_row, start_col, end_row, end_col,
             text = result[0] if isinstance(result, (tuple, list)) else result
         elif caps['range']:
             tried = True
-            result = vte.get_text_range(
-                start_row, start_col, end_row, end_col, None)
+            result = legacy_get_text_range(
+                vte, start_row, start_col, end_row, end_col)
             if isinstance(result, (tuple, list)):
                 text = result[0]
                 if len(result) > 1:

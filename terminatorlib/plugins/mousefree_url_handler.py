@@ -54,6 +54,8 @@ class MouseFreeURLHandler(plugin.Plugin):
     searchtext  = r"https?\:\/\/[^\s]+[\/\w]"
 
     def __init__(self):
+        self._attached_terms = set()
+        self.windows = []
         self.connect_signals()
 
         self.keyb.bindkey_check_config(
@@ -67,26 +69,41 @@ class MouseFreeURLHandler(plugin.Plugin):
 
     def connect_signals(self):
         for term in Terminator().terminals:
-            dbg("signal connect term:%s" % term)
-            term.connect('focus-in', self.on_focus_in)
+            self.attach_terminal(term)
 
-        self.windows = Terminator().get_windows()
-        for window in self.windows:
+    def attach_terminal(self, terminal):
+        """Connect this terminal and any window that exists now.
+
+        Repeated calls keep the existing handlers. The window is already
+        registered before its first terminal is constructed.
+        """
+        if terminal not in self._attached_terms:
+            dbg("signal connect term:%s" % terminal)
+            terminal.connect('focus-in', self.on_focus_in)
+            self._attached_terms.add(terminal)
+        if not isinstance(getattr(self, 'windows', None), list):
+            self.windows = []
+        for window in Terminator().get_windows():
+            if window in self.windows:
+                continue
             window.connect('key-press-event', self.on_keypress)
+            self.windows.append(window)
 
     def unload(self):
         dbg("unloading")
-        for term in Terminator().terminals:
+        for term in list(getattr(self, '_attached_terms', ())):
             try:
                 term.disconnect_by_func(self.on_focus_in)
-            except:
+            except Exception:
                 dbg("no connected signals")
-            
-        for window in self.windows:
+        self._attached_terms = set()
+
+        for window in list(getattr(self, 'windows', ())):
             try:
                 window.disconnect_by_func(self.on_keypress)
-            except:
+            except Exception:
                 dbg("no connected signals")
+        self.windows = []
 
         self.keyb.unbindkey(
                 [PluginUrlFindNext , PluginUrlActFindNext, "<Alt>j"])

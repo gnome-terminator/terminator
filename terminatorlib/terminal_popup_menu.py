@@ -3,8 +3,10 @@
 """terminal_popup_menu.py - classes necessary to provide a terminal context
 menu"""
 
+import os
 import re
-from gi.repository import Gtk, Gdk
+import subprocess
+from gi.repository import Gtk, Gdk, GLib
 
 from .version import APP_NAME
 from .translation import _
@@ -14,6 +16,50 @@ from .util import err, dbg, spawn_new_terminator, logical_parent
 from .config import Config
 from .prefseditor import PrefsEditor
 from . import plugin
+
+
+def local_directory(path):
+    """Return an absolute directory on this machine, or None."""
+    if not isinstance(path, str) or path == '':
+        return None
+    try:
+        if not os.path.isdir(path):
+            return None
+        return os.path.abspath(path)
+    except (OSError, ValueError):
+        return None
+
+
+def open_directory(path, launcher=None):
+    """Open an existing local directory in the file manager.
+
+    launcher, when given, is called as launcher(uri, path) and is the
+    only side effect. Returns True when a launcher accepted the path.
+    """
+    path = local_directory(path)
+    if path is None:
+        return False
+    try:
+        uri = GLib.filename_to_uri(path, None)
+    except Exception as ex:
+        err('open_directory: %s' % ex)
+        return False
+    if launcher is not None:
+        launcher(uri, path)
+        return True
+    try:
+        opened = Gtk.show_uri(None, uri, Gdk.CURRENT_TIME)
+    except Exception as ex:
+        dbg('open_directory: Gtk.show_uri failed: %s' % ex)
+        opened = False
+    if opened is not False:
+        return True
+    try:
+        subprocess.Popen(['xdg-open', path])
+    except Exception as ex:
+        err('open_directory: %s' % ex)
+        return False
+    return True
 
 
 def append_skip_restore_item(menu):
@@ -300,6 +346,8 @@ class TerminalPopupMenu(object):
         item.connect('activate', lambda x: terminal.paste_clipboard())
         menu.append(item)
 
+        self.add_open_folder_item(menu)
+
         menu.append(Gtk.SeparatorMenuItem())
 
         # Titles, auto-split, detach and the settings block are titlebar
@@ -546,6 +594,31 @@ class TerminalPopupMenu(object):
                 submenu.append(item)
 
         self.add_layout_launcher(menu)
+
+    def add_open_folder_item(self, menu):
+        """Open this terminal's directory in the file manager.
+
+        The item stays when there is no local directory, and cannot be used.
+        """
+        getter = getattr(self.terminal, 'get_cwd', None)
+        path = None
+        if callable(getter):
+            try:
+                path = local_directory(getter())
+            except Exception:
+                path = None
+        item = Gtk.MenuItem.new_with_mnemonic(_('Open in _Folder'))
+        item.set_name('open_folder')
+        if path:
+            item.set_tooltip_text(path)
+            item.connect('activate',
+                         lambda _item, path=path: open_directory(path))
+        else:
+            item.set_sensitive(False)
+            item.set_tooltip_text(
+                _('This terminal has no local directory to open.'))
+        menu.append(item)
+        return item
 
     def add_auto_font_item(self, menu):
         """Global auto-font check. Stays in the menu when the feature is off."""
