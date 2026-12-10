@@ -235,6 +235,8 @@ Default value: *False*
 *custom_url_handler* = _string_::
 Specify the path to a program which accepts a URI as an argument and
 does something relevant with it.
+If known, the directory of the terminal that opened the URI is passed
+in the `TERMINATOR_CWD` environment variable.
 This option is ignored unless *use_custom_url_handler* is set to True.
 
 *case_sensitive* = _boolean_::

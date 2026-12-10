@@ -11,6 +11,7 @@ from gi.repository import GLib, GObject, Pango, Gtk, Gdk, GdkPixbuf, cairo
 gi.require_version('Vte', '2.91')  # vte-0.38 (gnome-3.14)
 from gi.repository import Vte
 import subprocess
+import psutil
 try:
     from urllib.parse import unquote as urlunquote
 except ImportError:
@@ -1817,8 +1818,16 @@ class Terminal(Gtk.VBox):
         if self.config['use_custom_url_handler']:
             dbg("Using custom URL handler: %s" %
                 self.config['custom_url_handler'])
+            env = os.environ.copy()
+            env.pop('TERMINATOR_CWD', None)
             try:
-                subprocess.Popen([self.config['custom_url_handler'], url])
+                cwd = self.get_cwd()
+            except (OSError, psutil.Error):
+                cwd = None
+            if cwd:
+                env['TERMINATOR_CWD'] = cwd
+            try:
+                subprocess.Popen([self.config['custom_url_handler'], url], env=env)
                 return
             except:
                 dbg('custom url handler did not work, falling back to defaults')

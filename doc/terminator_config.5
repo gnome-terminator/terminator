@@ -333,6 +333,8 @@ Default value: \fBFalse\fP
 .RS 4
 Specify the path to a program which accepts a URI as an argument and
 does something relevant with it.
+If known, the directory of the terminal that opened the URI is passed
+in the \fBTERMINATOR_CWD\fP environment variable.
 This option is ignored unless \fBuse_custom_url_handler\fP is set to True.
 .RE
 .sp
