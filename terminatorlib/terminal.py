@@ -99,6 +99,9 @@ class _Vte(Vte.Terminal):
             except AttributeError:
                 width, height = allocation[2], allocation[3]
             term._auto_font_before_allocate(width, height)
+            # Scaled zoom must pick the font from this allocation before
+            # VTE counts cells. Doing it afterwards leaves the old grid.
+            term._scaled_zoom_before_allocate(width, height)
         Vte.Terminal.do_size_allocate(self, allocation)
         if term is not None:
             term._schedule_pty_grid_assert()
@@ -262,6 +265,7 @@ class Terminal(Gtk.VBox):
         self._term_overlay.add(self.terminalbox)
         self._term_overlay.show()
         self._autofont_toast = None
+        self._toast_manual = False
         self._autofont_toast_timer = None
         self._scale_popover = None
         self._font_tier = 0
@@ -2727,18 +2731,43 @@ class Terminal(Gtk.VBox):
         # FIXME: Is a zoom signal actually used anywhere?
         self.cnxids.remove_signal(self, 'zoom')
 
-    def zoom_scale(self, widget, allocation, old_data):
+    def _scaled_zoom_before_allocate(self, width, height):
+        """Pick the scaled-zoom font before VTE counts cells.
+
+        The size-allocate signal still calls ``zoom_scale`` with no target
+        size, as a fallback if this pass does not apply it.
+        """
+        if getattr(self, '_auto_font_mode', None) != 'scaled_zoom':
+            return
+        data = getattr(self.get_toplevel(), 'zoom_data', None)
+        if not isinstance(data, dict) or data.get('widget') is not self:
+            return
+        if not data.get('font_scale', True):
+            return
+        self.zoom_scale(self, None, data, width, height)
+
+    def zoom_scale(self, widget, allocation, old_data, width=None, height=None):
         """Enlarge the font to match the axis this pane grew on.
 
         A two-way split only grows one side. The previous formula took
         the smaller side and gave up when either side was unchanged, so
         the usual split filled the window and left the text the same size.
+        ``width`` and ``height`` are the target allocation; the signal
+        omits them and the current VTE size is used.
         """
-        try:
-            alloc = self.vte.get_allocation()
-            new_w, new_h = int(alloc.width), int(alloc.height)
-        except Exception:
+        if getattr(self, '_scaled_zoom_font_applied', False):
             return
+        if width is None or height is None:
+            try:
+                alloc = self.vte.get_allocation()
+                width, height = int(alloc.width), int(alloc.height)
+            except Exception:
+                return
+        else:
+            try:
+                width, height = int(width), int(height)
+            except (TypeError, ValueError):
+                return
         old_w = old_data.get('old_alloc_width')
         old_h = old_data.get('old_alloc_height')
         if not old_w or not old_h:
@@ -2746,17 +2775,18 @@ class Terminal(Gtk.VBox):
             if old is None:
                 return
             old_w, old_h = int(old.width), int(old.height)
-        factor = zoom_font_scale_factor(old_w, old_h, new_w, new_h)
+        factor = zoom_font_scale_factor(old_w, old_h, width, height)
         if factor is None:
             dbg('zoom scale waiting: %sx%s -> %sx%s' % (
-                old_w, old_h, new_w, new_h))
+                old_w, old_h, width, height))
             return
-        # Disconnect before set_font: that allocates again, and a second
-        # pass would measure the already-scaled grid.
+        # One decision per scaled zoom. set_font allocates again; the flag
+        # and the disconnect stop that pass from scaling a second time.
+        self._scaled_zoom_font_applied = True
         self.cancel_zoom_scale()
         if factor <= 1.02:
             dbg('zoom scale unchanged: %sx%s -> %sx%s' % (
-                old_w, old_h, new_w, new_h))
+                old_w, old_h, width, height))
             return
         new_size = int(old_data['old_font'].get_size() * factor)
         if new_size <= 0:
@@ -2765,7 +2795,7 @@ class Terminal(Gtk.VBox):
         new_font = self.vte.get_font()
         new_font.set_size(new_size)
         dbg('zoom scale %sx%s -> %sx%s factor %.3f font %s' % (
-            old_w, old_h, new_w, new_h, factor, new_font))
+            old_w, old_h, width, height, factor, new_font))
         self.set_font(new_font)
 
     def is_zoomed(self):
@@ -3569,6 +3599,8 @@ class Terminal(Gtk.VBox):
             mode = 'freeze'
         self._cancel_auto_font_timer()
         self._auto_font_mode = mode
+        if mode == 'scaled_zoom':
+            self._scaled_zoom_font_applied = False
         if mode == 'scaled_zoom' and hasattr(self.vte, 'set_font_scale'):
             try:
                 self.vte.set_font_scale(1.0)
@@ -3586,6 +3618,7 @@ class Terminal(Gtk.VBox):
         allocation can still be the size from when the flight started.
         """
         self._auto_font_mode = 'run'
+        self._scaled_zoom_font_applied = False
         self.update_auto_font_scale(force=True, avail=avail)
 
     def compute_tier_for_size(self, w, h, page=None):
@@ -3646,8 +3679,11 @@ class Terminal(Gtk.VBox):
             return tiers[self._font_tier]
         return 1.0
 
-    def show_center_toast(self, text):
+    def show_center_toast(self, text, *, manual=False):
         """Brief centered toast inside the Terminal overlay (not Window)."""
+        # A delayed font change must not hide feedback from a user action.
+        if self._autofont_toast is not None and self._toast_manual and not manual:
+            return
         overlay = getattr(self, '_term_overlay', None)
         if overlay is None:
             return
@@ -3685,6 +3721,7 @@ class Terminal(Gtk.VBox):
         except Exception:
             pass
         self._autofont_toast = label
+        self._toast_manual = manual
 
         def _hide():
             self._autofont_toast_timer = None

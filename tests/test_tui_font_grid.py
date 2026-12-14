@@ -97,6 +97,20 @@ def _read_log(path):
         return [line.split() for line in fh if line.strip()]
 
 
+def _wait_for_start(path):
+    # The child reports its first grid after entering raw mode (if requested).
+    # A fixed sleep can expire before Python has even opened the log.
+    deadline = GLib.get_monotonic_time() + 3_000_000
+    while GLib.get_monotonic_time() < deadline:
+        _pump(10)
+        if not os.path.exists(path):
+            continue
+        rows = _read_log(path)
+        if rows and len(rows[0]) == 3 and rows[0][0] == 'start':
+            return
+    raise AssertionError('PTY child did not report its initial grid within 3s')
+
+
 def test_resize_publishes_the_tier_the_pane_is_drawing():
     cfg = Config()
     saved = cfg['reading_measure_min_cols']
@@ -117,6 +131,7 @@ def test_resize_publishes_the_tier_the_pane_is_drawing():
         paned.set_position(480)
         _pump(80)
         script = _spawn(term, log_path, 2.0)
+        _wait_for_start(log_path)
         _pump(400)
         rows, cols = _pty_size(term)
         assert term.vte.get_font_scale() < 0.99
@@ -156,7 +171,7 @@ def test_timer_does_not_change_font_under_a_running_tui():
         scale = term.vte.get_font_scale()
         grid = (term.vte.get_row_count(), term.vte.get_column_count())
         script = _spawn(term, log_path, 0.8, raw=True)
-        _pump(150)
+        _wait_for_start(log_path)
         cfg['reading_measure_min_cols'] = 500
         term._auto_font_last_change_ms = 0
         term.update_auto_font_scale()

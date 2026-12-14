@@ -1,6 +1,8 @@
-"""M9: scrollback cache must not snapshot the alternate screen (vim/htop)."""
+"""TX-03.2: scrollback cache must not snapshot the alternate screen (vim/htop)."""
 
 from __future__ import print_function
+
+import os
 
 import pytest
 
@@ -96,3 +98,93 @@ def test_flush_deferred_for_tui_in_fresh_terminal(cache):
     det.update(collapsed=False, busy=False)
     c._flush_uuid(t, 'u3', sync=True)
     assert _read(c, 'u3') == 'VIM SCREEN'
+
+
+class _Adj(object):
+    def __init__(self):
+        self.collapsed = False
+
+    def get_lower(self):
+        return 0
+
+    def get_upper(self):
+        return 24 if self.collapsed else 80
+
+    def get_page_size(self):
+        return 24
+
+
+class _Pty(object):
+    def get_fd(self):
+        return 5
+
+
+class _Vte(object):
+    def __init__(self):
+        self.adj = _Adj()
+
+    def get_vadjustment(self):
+        return self.adj
+
+    def get_pty(self):
+        return _Pty()
+
+
+def _debounce_term():
+    """Real controller, detector not yet evaluated."""
+    from terminatorlib.altscreen import AltScreenScrollbar
+    term = _Term()
+    term.vte = _Vte()
+    term.pid = 100
+    term.altscreen = AltScreenScrollbar(term)
+    term.altscreen._adj = term.vte.adj
+    return term
+
+
+@pytest.mark.parametrize('fg_pgrp', [42, 100], ids=['own-pgrp', 'bash-pgrp'])
+def test_flush_before_debounce_keeps_shell_snapshot(cache, monkeypatch, fg_pgrp):
+    """Before evaluate() latches, a collapsed TUI must not replace the
+    shell snapshot. 42 is another process group; 100 is the shell's own
+    group and is busy only because wchan is do_wait. The normal screen
+    can be saved again once it is no longer collapsed."""
+    import terminatorlib.altscreen as altscreen
+    c, screen = cache
+    term = _debounce_term()
+    monkeypatch.setattr(os, 'tcgetpgrp', lambda fd: fg_pgrp)
+    monkeypatch.setattr(altscreen, 'process_name', lambda pid: 'bash')
+    monkeypatch.setattr(altscreen, '_wchan_is_do_wait',
+                        lambda pid: fg_pgrp == term.pid)
+    screen['text'] = '1\n2\n100\n$ '
+    term.vte.adj.collapsed = False
+    c._flush_uuid(term, 'u90', sync=True)
+    assert _read(c, 'u90') == '1\n2\n100\n$ '
+    assert 'u90' not in c._dirty
+
+    term.vte.adj.collapsed = True
+    screen['text'] = 'TUIFRAME_0\nTUIFRAME_1'
+    assert term.altscreen.detector.active is False
+    assert term.altscreen.detector.episode_start is None
+    c._flush_uuid(term, 'u90', sync=True)
+    assert _read(c, 'u90') == '1\n2\n100\n$ '
+    assert 'TUIFRAME_' not in _read(c, 'u90')
+    assert 'u90' in c._dirty
+    assert term.altscreen.detector.active is False
+    assert term.altscreen.detector.episode_start is None
+
+    term.vte.adj.collapsed = False
+    screen['text'] = '1\n2\n100\n$ vim\n$ '
+    c._flush_uuid(term, 'u90', sync=True)
+    assert _read(c, 'u90') == '1\n2\n100\n$ vim\n$ '
+    assert 'u90' not in c._dirty
+
+
+def test_open_episode_does_not_probe_again(cache):
+    from terminatorlib.scrollback import in_alt_screen
+    term = _debounce_term()
+    term.altscreen.detector.episode_start = 1.0
+
+    def boom():
+        raise AssertionError('collapsed_busy probed')
+
+    term.altscreen.collapsed_busy = boom
+    assert in_alt_screen(term) is True

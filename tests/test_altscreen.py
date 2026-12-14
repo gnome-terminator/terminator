@@ -1,6 +1,7 @@
 # 验收：TX-07.1、TX-07.2。
 """M8: auto-hide scrollbar while a fullscreen TUI uses the alternate screen."""
 
+import io
 import os
 import time
 
@@ -190,6 +191,8 @@ def test_tty_raw_on_real_pty():
 
 def test_foreground_busy(monkeypatch):
     monkeypatch.setattr(os, 'tcgetpgrp', lambda fd: 100)
+    # Idle shell: wchan is not do_wait. Pin it so a live pid cannot flake.
+    monkeypatch.setattr(altscreen, '_wchan_is_do_wait', lambda pid: False)
     assert foreground_busy(5, 100, is_shell=lambda pid: True) is False
     assert foreground_busy(5, 100, is_shell=lambda pid: False) is True
     assert foreground_busy(5, 42, is_shell=lambda pid: True) is True
@@ -200,6 +203,45 @@ def test_foreground_busy(monkeypatch):
         raise OSError('nope')
     monkeypatch.setattr(os, 'tcgetpgrp', boom)
     assert foreground_busy(5, 100) is None
+
+
+def test_wchan_is_do_wait_only_for_that_name(monkeypatch):
+    bodies = {}
+
+    def _open(path, *args, **kwargs):
+        if path not in bodies:
+            raise OSError(path)
+        return io.StringIO(bodies[path])
+
+    monkeypatch.setattr('builtins.open', _open)
+    bodies['/proc/7/wchan'] = 'do_wait\n'
+    assert altscreen._wchan_is_do_wait(7) is True
+    bodies['/proc/7/wchan'] = 'do_select\n'
+    assert altscreen._wchan_is_do_wait(7) is False
+    bodies['/proc/7/wchan'] = '0\n'
+    assert altscreen._wchan_is_do_wait(7) is False
+    bodies['/proc/7/wchan'] = 'do_wait_extra\n'
+    assert altscreen._wchan_is_do_wait(7) is False
+    del bodies['/proc/7/wchan']
+    assert altscreen._wchan_is_do_wait(7) is False
+    assert altscreen._wchan_is_do_wait('nope') is False
+
+
+def test_foreground_busy_shell_do_wait_is_busy(monkeypatch):
+    """set +m: foreground group is the shell, but it is waiting on a child."""
+    monkeypatch.setattr(os, 'tcgetpgrp', lambda fd: 100)
+    seen = []
+    monkeypatch.setattr(altscreen, '_wchan_is_do_wait',
+                        lambda pid: seen.append(pid) or True)
+    assert foreground_busy(5, 100, is_shell=lambda pid: True) is True
+    assert seen == [100]
+    seen.clear()
+    # A different pgrp is already busy; do not read wchan.
+    assert foreground_busy(5, 42, is_shell=lambda pid: True) is True
+    assert seen == []
+    # The terminal's own child is not a shell; do not read wchan.
+    assert foreground_busy(5, 100, is_shell=lambda pid: False) is True
+    assert seen == []
 
 
 def test_is_shell_pid_for_own_process_is_false():
@@ -521,6 +563,85 @@ def test_note_bar_hidden_ignores_shell_foreground(monkeypatch):
     state['busy'] = False                 # idle prompt: `clear`, not a TUI
     assert not ctl.note_bar_hidden(14)
     assert not ctl.pending_hidden
+
+
+def test_collapsed_busy_is_read_only(monkeypatch):
+    """Pre-debounce flush check must not open an episode or probe a
+    screen that still has history."""
+    term, ctl, _state = _ctl(monkeypatch)
+    term.adj.upper = 24
+    probes = []
+    monkeypatch.setattr(
+        altscreen, 'foreground_busy',
+        lambda fd, pid: probes.append((fd, pid)) or True)
+    assert ctl.collapsed_busy() is True
+    assert ctl.detector.active is False
+    assert ctl.detector.episode_start is None
+    assert ctl.detector.had_history is False
+    assert ctl.auto_hidden is False
+    assert probes
+    probes.clear()
+    term.adj.upper = 80
+    assert ctl.collapsed_busy() is False
+    assert probes == []
+    term.adj.upper = 24
+    monkeypatch.setattr(altscreen, 'foreground_busy', lambda fd, pid: False)
+    assert ctl.collapsed_busy() is False
+    monkeypatch.setattr(altscreen, 'foreground_busy', lambda fd, pid: None)
+    assert ctl.collapsed_busy() is False
+
+
+class _PtyFd(object):
+    def get_fd(self):
+        return 5
+
+
+def _shell_group_ctl(monkeypatch, waiting):
+    """Foreground group is the shell. ``waiting`` selects do_wait."""
+    term = FakeTerminal()
+    term.vte.get_pty = lambda: _PtyFd()
+    ctl = AltScreenScrollbar(term)
+    ctl._adj = term.adj
+    term.hold_scrollbar_slot = lambda width: term.held.append(width)
+    term.release_scrollbar_slot = lambda: term.held.append('release')
+    term.held = []
+    ctl.detector.had_history = True
+    monkeypatch.setattr(os, 'tcgetpgrp', lambda fd: term.pid)
+    monkeypatch.setattr(altscreen, 'process_name', lambda pid: 'bash')
+    monkeypatch.setattr(altscreen, 'tty_raw', lambda fd: True)
+    monkeypatch.setattr(altscreen, '_wchan_is_do_wait', lambda pid: waiting)
+    return term, ctl
+
+
+def test_set_plus_m_do_wait_holds_slot_and_latches(monkeypatch):
+    """Same-group shell blocked in do_wait uses the existing slot and latch."""
+    term, ctl = _shell_group_ctl(monkeypatch, True)
+    assert ctl.note_bar_hidden(14)
+    assert term.held == [14]
+    assert ctl.pending_hidden and ctl.pending_hide_width == 14
+    term.adj.upper = 24
+    assert ctl.evaluate() is True
+    assert ctl.detector.active and ctl.auto_hidden
+    assert ctl.hidden_width == 14
+    assert 'release' not in term.held
+    monkeypatch.setattr(altscreen, '_wchan_is_do_wait', lambda pid: False)
+    term.adj.upper = 80
+    assert ctl.evaluate() is False
+    assert not ctl.auto_hidden
+    assert 'release' in term.held
+
+
+def test_idle_do_select_does_not_hold_or_latch(monkeypatch):
+    """Raw idle shell (do_select), even in its own group, stays a shell."""
+    term, ctl = _shell_group_ctl(monkeypatch, False)
+    assert ctl.note_bar_hidden(14) is False
+    assert term.held == []
+    assert not ctl.pending_hidden
+    term.adj.upper = 24
+    assert ctl.evaluate() is False
+    assert ctl.detector.episode_start is None
+    assert not ctl.auto_hidden
+    assert ctl.collapsed_busy() is False
 
 
 def test_note_bar_hidden_needs_content_evidence(monkeypatch):

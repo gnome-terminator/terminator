@@ -1745,6 +1745,10 @@ msgstr "逆时针方向切换终端"
 msgid "Split automatically"
 msgstr "自动分割"
 
+#: ../terminatorlib/container.py
+msgid "Pane too small"
+msgstr "窗格太小，无法自动分割"
+
 #: ../terminatorlib/prefseditor.py:160
 msgid "Split horizontally"
 msgstr "水平分割"

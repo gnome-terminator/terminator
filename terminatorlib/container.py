@@ -39,6 +39,11 @@ def window_terminal_signals(top_window, widget, rotate=True, zoom=True):
     return signals
 
 
+# Estimated minimum for each half of an automatic split.
+AUTO_SPLIT_MIN_COLS = 30
+AUTO_SPLIT_MIN_ROWS = 8
+
+
 # pylint: disable-msg=R0921
 class Container(object):
     """Base class for Terminator Containers"""
@@ -112,8 +117,62 @@ class Container(object):
         except Exception as ex:
             dbg('note_window_grown: %s' % ex)
 
+    def _auto_split_child_cells(self, widget):
+        """Estimate the smaller half at the current font, before balancing."""
+        pane = widget.get_allocation()
+        vte = widget.vte
+        content = vte.get_allocation()
+        cw, ch = vte.get_char_width(), vte.get_char_height()
+        if (pane.width <= 1 or pane.height <= 1 or content.width <= 1
+                or content.height <= 1 or cw <= 0 or ch <= 0):
+            return None
+        chrome_w = max(0, pane.width - content.width)
+        chrome_h = max(0, pane.height - content.height)
+        ctx = vte.get_style_context()
+        pad = ctx.get_padding(ctx.get_state())
+        pad_x, pad_y = pad.left + pad.right, pad.top + pad.bottom
+        bar = widget.titlebar
+        # A hidden titlebar reports zero preferred height. Its child
+        # still measures the button row the new panes will show.
+        if not bar.get_visible() and bar.get_desired_visibility(True):
+            chrome_h += max(0, bar.get_size_request()[1],
+                            bar.get_child().get_preferred_height()[1])
+        if hasattr(self, 'get_handlesize'):
+            divider = int(self.get_handlesize())
+        else:
+            divider = int(self.config['handle_size'])
+        if not 0 <= divider <= 20:
+            divider = 1
+        if pane.width > pane.height:
+            px = (pane.width - divider) // 2 - chrome_w - pad_x
+            py = pane.height - chrome_h - pad_y
+        else:
+            px = pane.width - chrome_w - pad_x
+            py = (pane.height - divider) // 2 - chrome_h - pad_y
+        return (max(0, px // cw), max(0, py // ch))
+
+    def _auto_split_too_small(self, widget):
+        try:
+            cells = self._auto_split_child_cells(widget)
+        except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as ex:
+            dbg('Unable to estimate split size: %s' % ex)
+            return False
+        if cells is None:
+            return False
+        cols, rows = cells
+        return cols < AUTO_SPLIT_MIN_COLS or rows < AUTO_SPLIT_MIN_ROWS
+
     def split_auto(self, widget, cwd=None):
-        """Split this container automatically"""
+        """Split this container automatically.
+
+        Halve the longer side. Skip the split when that child would show
+        fewer than 30 columns or 8 rows. Explicit horizontal and vertical
+        splits do not come through here. An unallocated pane, or one whose
+        character cell cannot be read, splits as before.
+        """
+        if self._auto_split_too_small(widget):
+            widget.show_center_toast(_('Pane too small'), manual=True)
+            return
         self._note_user_split(widget)
         width  = widget.get_allocation().width
         height = widget.get_allocation().height

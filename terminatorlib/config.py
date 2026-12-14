@@ -621,6 +621,111 @@ class Config(object):
                                             % (item, items[uid]))
                 section[item] = items[uid]
 
+    def preserve_layout_pane_settings(self, src_layout, dst_layout):
+        """Copy command, directory and profile onto a refreshed layout.
+
+        A uuid present on exactly one terminal on each side is copied
+        first, whatever the shape. A pane with no uuid keeps its node key
+        only when every key has the same type, parent and integer order
+        and that destination was not already taken. A nonempty uuid that
+        is missing or duplicated is never placed by key.
+        """
+        fields = ('command', 'directory', 'profile')
+
+        def parent_of(section):
+            parent = section.get('parent', '')
+            return '' if parent is None else str(parent)
+
+        def order_int(raw):
+            # ASCII digits only. str.isdigit() accepts superscripts such
+            # as '²', and int() then raises ValueError.
+            if isinstance(raw, bool):
+                return None
+            if isinstance(raw, int):
+                return raw
+            if not isinstance(raw, str):
+                return None
+            text = raw.strip()
+            sign = -1 if text.startswith('-') else 1
+            body = text[1:] if sign < 0 else text
+            if not body or any(ch < '0' or ch > '9' for ch in body):
+                return None
+            return sign * int(body)
+
+        def uuid_of(section):
+            raw = section.get('uuid', None)
+            if raw is None:
+                return None
+            text = str(raw)
+            return text or None
+
+        def terminals(layout):
+            for key, section in layout.items():
+                if (isinstance(section, dict) and
+                        section.get('type') == 'Terminal'):
+                    yield key, section
+
+        def unique_uuids(layout):
+            found, banned = {}, set()
+            for key, section in terminals(layout):
+                uid = uuid_of(section)
+                if not uid:
+                    continue
+                if uid in found or uid in banned:
+                    banned.add(uid)
+                    found.pop(uid, None)
+                else:
+                    found[uid] = (key, section)
+            return found
+
+        def signature(layout):
+            """node key -> (type, parent, order). Roots are order 0.
+
+            None when a non-root order is not an integer, so positional
+            matching is skipped and an exact uuid can still apply.
+            """
+            if not isinstance(layout, dict):
+                return None
+            parts = {}
+            for key, section in layout.items():
+                if not isinstance(section, dict):
+                    return None
+                parent = parent_of(section)
+                if parent == '':
+                    order = 0
+                else:
+                    order = order_int(section.get('order', None))
+                    if order is None:
+                        return None
+                parts[key] = (section.get('type'), parent, order)
+            return parts
+
+        def copy_present(src, dst):
+            for item in fields:
+                if item in src:
+                    dst[item] = src[item]
+
+        if not isinstance(src_layout, dict) or not isinstance(dst_layout, dict):
+            return
+        taken = set()
+        dst_ids = unique_uuids(dst_layout)
+        for uid, (_src_key, src) in unique_uuids(src_layout).items():
+            dst_hit = dst_ids.get(uid)
+            if dst_hit is None:
+                continue
+            dst_key, dst = dst_hit
+            copy_present(src, dst)
+            taken.add(dst_key)
+        src_sig = signature(src_layout)
+        dst_sig = signature(dst_layout)
+        if src_sig is None or src_sig != dst_sig:
+            return
+        for key, section in terminals(src_layout):
+            if uuid_of(section) or key in taken:
+                continue
+            dst = dst_layout.get(key)
+            if isinstance(dst, dict) and dst.get('type') == 'Terminal':
+                copy_present(section, dst)
 
 
 def atomic_write_config(filename, parser):

@@ -4,7 +4,7 @@
 
 命令名是 `terminator`。界面上的产品名是 TerminatorX。首选项关于页的开发与问题链接指向 https://github.com/TIIEHenry/TerminatorX 。底下的终端是 VTE。下面每条都是已经在代码里的行为。除单独写明默认关闭的条目外，默认开启，可以在首选项或配置里关掉。
 
-不恢复正在运行的程序，不自动重连 ssh，也不自动重跑命令。多套命名会话仍用原有的「布局」，不另做一套会话管理。
+不恢复正在运行的程序，不自动重连 ssh，也不自动重跑命令。多套命名会话仍用原有的「布局」，不另做一套会话管理。刷新命名布局时，[保留可对应窗格的启动命令、目录和配置文件](../../tests/test_prefseditor_layout_profile.py)。
 
 ## 功能要求
 
@@ -40,7 +40,7 @@
 - TX-03.2 使用备用屏幕的全屏程序（vim、less、htop、tmux）不写入这份缓存。
 - TX-03.3 缓存里只有 shell 提示符和以往的「上次会话」分隔线时，恢复时不再放出来。
 
-证据：[颜色回放](../../tests/test_scrollback_color.py)、[备用屏幕不写入](../../tests/test_scrollback_fairness.py)、[空提示符不回放](../../tests/test_scrollback_text.py)。
+证据：[颜色回放](../../tests/test_scrollback_color.py)、[备用屏幕不写入](../../tests/test_scrollback_fairness.py)、[检测完成前的缓存保护](../../tests/test_altscreen_cache.py)、[空提示符不回放](../../tests/test_scrollback_text.py)。
 
 ### TX-04 分割后才出现窗格标题栏
 
@@ -59,7 +59,7 @@
 - TX-05.1 `pane_overlay_maximise` 为真时，Ctrl+Shift+Return 或 Ctrl+Shift+X 把当前窗格以浮层盖住其余窗格。左侧标签列表仍留在外面，可以点击。Shift+Esc 只在有窗格处于这种状态时收回。
 - TX-05.2 浮层只在最大化期间插入。布局遍历看到的父节点是占位槽所在的容器，不是 `Gtk.Overlay`。
 
-证据：[快捷键](../../tests/test_m4_followups.py)、[标签条留在浮层外](../../tests/test_m23_ui_fixes.py)、[逻辑父节点](../../tests/test_paneoverlay.py)。
+证据：[快捷键](../../tests/test_m4_followups.py)、[标签条留在浮层外](../../tests/test_m23_ui_fixes.py)、[逻辑父节点](../../tests/test_paneoverlay.py)、[带字号放大后的行列数](../../tests/test_scaled_zoom_font.py)。
 
 ### TX-06 窄窗格自动缩小字号
 
@@ -129,6 +129,17 @@
 - TX-12.2 当前目录不存在、不是目录，或这个终端还没有目录时，这一项仍在菜单里，但不能点。远程路径若在本机上没有对应目录，同样不能点。
 
 证据：[在文件夹中打开](../../tests/test_terminal_popup_menu.py)。
+
+### TX-13 顶栏在布局够大时提供自动分割
+
+状态：已验证。
+
+- TX-13.1 窗口分配的较长一边至少 480 像素、较短一边至少 200 像素，且没有窗格处于最大化时，窗口顶栏在终端菜单按钮紧左边显示自动分割按钮。查找按钮在它左边。
+- TX-13.2 按下后对当前焦点窗格发出 `split-auto`，和菜单里的自动分割相同：窗格更宽就左右切开，否则上下切开。
+- TX-13.3 较长一边小于 480 像素，或较短一边小于 200 像素，或有窗格处于最大化时，这个按钮隐藏，不占顶栏位置。宽或高还不超过 1 像素时视为尚未分配尺寸，不因此隐藏。
+- TX-13.4 顶栏、菜单和快捷键的自动分割都按焦点窗格当前的字符尺寸估算。对半分后预计不足 30 列或 8 行时，保留原布局，在窗格内短暂提示。明确指定方向的分割和载入已有布局不受此限制。
+
+证据：[顶栏自动分割](../../tests/test_window_title.py)、[分割前检查窗格大小](../../tests/test_balance_split.py)。
 
 ## 当前边界
 

@@ -118,6 +118,16 @@ def test_two_way_split_zooms_font_and_restores(zoom_window):
         assert _pt(term) > before * 1.5
         assert term._auto_font_mode == 'scaled_zoom'
         assert term._base_cell == base
+        # TX-05, TX-06: the grid follows the cell just measured for this
+        # allocation. A font applied after size-allocate left the previous
+        # row and column count, and the TUI was clipped to the corner.
+        cell_w = term.vte.get_char_width()
+        cell_h = term.vte.get_char_height()
+        alloc_w = term.vte.get_allocated_width()
+        alloc_h = term.vte.get_allocated_height()
+        assert cell_w > 1 and cell_h > 1
+        assert abs(term.vte.get_column_count() - int(alloc_w / cell_w)) <= 1
+        assert abs(term.vte.get_row_count() - int(alloc_h / cell_h)) <= 1
         term.key_scaled_zoom()
         _pump(0.4)
         assert not win.is_zoomed()

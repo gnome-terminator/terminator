@@ -4,13 +4,16 @@ TX-10.1 same-direction splits are even, by the drawn divider width.
 TX-10.2 layout building keeps the saved ratios.
 TX-10.3 balance_on_split off halves only the split pane.
 TX-10.4 balance_panes evens every split in the tab.
+TX-13.4 automatic split refuses a child below 30 columns or 8 rows.
 """
 
 import time
+from types import SimpleNamespace
 
 import pytest
 from gi.repository import Gtk
 
+from terminatorlib.container import Container
 from terminatorlib.paned import even_sizes
 
 
@@ -153,3 +156,114 @@ def test_tx_10_4_balance_panes_has_a_default_binding():
     assert DEFAULTS['keybindings']['balance_panes'] == '<Shift><Control>b'
     assert 'balance_panes' in PrefsEditor.keybindingnames
     assert DEFAULTS['global_config']['balance_on_split'] is True
+
+
+def _split_widget(w, h):
+    alloc = SimpleNamespace(width=w, height=h)
+    pad = Gtk.Border()
+    pad.top = pad.bottom = pad.left = pad.right = 1
+    ctx = SimpleNamespace(get_state=lambda: 0, get_padding=lambda _state: pad)
+    vte = SimpleNamespace(
+        get_allocation=lambda: alloc,
+        get_char_width=lambda: 9,
+        get_char_height=lambda: 18,
+        get_style_context=lambda: ctx,
+    )
+    child = SimpleNamespace(get_preferred_height=lambda: (34, 34))
+    bar = SimpleNamespace(
+        get_visible=lambda: False,
+        get_desired_visibility=lambda _shown: True,
+        get_size_request=lambda: (-1, 24),
+        get_child=lambda: child,
+    )
+    return SimpleNamespace(get_allocation=lambda: alloc, vte=vte, titlebar=bar)
+
+
+@pytest.mark.parametrize("wh,expect", [
+    ((620, 179), (34, 7)),
+    ((620, 180), (34, 8)),
+    ((543, 200), (29, 9)),
+    ((545, 200), (30, 9)),
+    ((300, 360), (33, 7)),
+    ((300, 361), (33, 8)),
+    ((1, 200), None),
+    ((620, 1), None),
+])
+def test_auto_split_child_cells(wh, expect):
+    """TX-13.4 新分割预估含隐藏 titlebar 与 GTK padding。"""
+    parent = SimpleNamespace(config={"handle_size": 1})
+    assert Container._auto_split_child_cells(parent, _split_widget(*wh)) == expect
+
+
+def _fix_cell(term, char_w, char_h):
+    term.vte.get_char_width = lambda: char_w
+    term.vte.get_char_height = lambda: char_h
+
+
+def test_tx_13_4_wide_window_still_auto_splits(window):
+    """A real wide pane at a normal cell still splits left and right."""
+    from terminatorlib.paned import HPaned
+    from terminatorlib.util import logical_parent
+    _pump(0.1)
+    term = window.get_terminals()[0]
+    alloc = term.get_allocation()
+    assert alloc.width > alloc.height
+    _fix_cell(term, 8, 16)
+    shown = []
+    term.show_center_toast = lambda text: shown.append(text)
+    parent = logical_parent(term)
+    cells = parent._auto_split_child_cells(term)
+    assert cells is not None and cells[0] >= 30 and cells[1] >= 8, cells
+    parent.split_auto(term)
+    _pump(0.2)
+    assert shown == []
+    assert len(window.get_terminals()) == 2
+    assert isinstance(logical_parent(term), HPaned)
+
+
+def test_tx_13_4_tall_window_splits_top_to_bottom(window):
+    """A real tall pane splits top and bottom."""
+    from terminatorlib.paned import VPaned
+    from terminatorlib.util import logical_parent
+    window.resize(400, 1100)
+    alloc = None
+    for _ in range(30):
+        _pump(0.05)
+        alloc = window.get_terminals()[0].get_allocation()
+        if alloc.height > alloc.width and alloc.height > 600:
+            break
+    else:
+        raise AssertionError('window did not become tall: %sx%s' % (
+            alloc.width, alloc.height))
+    term = window.get_terminals()[0]
+    _fix_cell(term, 8, 16)
+    parent = logical_parent(term)
+    cells = parent._auto_split_child_cells(term)
+    assert cells is not None and cells[0] >= 30 and cells[1] >= 8, cells
+    parent.split_auto(term)
+    _pump(0.2)
+    assert len(window.get_terminals()) == 2
+    assert isinstance(logical_parent(term), VPaned)
+
+
+def test_tx_13_4_too_small_refuses_auto_and_keeps_explicit_split(window):
+    """Below 30 columns or 8 rows, auto split toasts and explicit split works."""
+    from terminatorlib.translation import _
+    from terminatorlib.util import logical_parent
+    term = window.get_terminals()[0]
+    _fix_cell(term, 10000, 10000)
+    parent = logical_parent(term)
+    cells = parent._auto_split_child_cells(term)
+    assert cells is not None and (cells[0] < 30 or cells[1] < 8), cells
+    parent.split_auto(term)
+    _pump(0.1)
+    assert len(window.get_terminals()) == 1
+    assert term._autofont_toast.get_text() == _('Pane too small')
+    term.show_center_toast('80%')
+    assert term._autofont_toast.get_text() == _('Pane too small')
+    parent.split_horiz(term)
+    _pump(0.2)
+    assert len(window.get_terminals()) == 2
+    logical_parent(term).split_vert(term)
+    _pump(0.2)
+    assert len(window.get_terminals()) == 3

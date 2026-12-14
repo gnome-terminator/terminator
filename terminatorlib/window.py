@@ -48,6 +48,33 @@ def _group_name_is_tab(name, template):
     return bool(middle) and all('0' <= ch <= '9' for ch in middle)
 
 
+# Header auto-split stays off a very small layout. The longer side is the
+# one Split automatically cuts in half; the shorter side keeps the result
+# from being a thin strip. Either side <= 1px means the window has not
+# been allocated yet, so the button is left in place.
+HEADER_SPLIT_MIN_LONG_PX = 480
+HEADER_SPLIT_MIN_SHORT_PX = 200
+
+
+def header_auto_split_visible(width, height, zoomed=False):
+    """True when the header bar should show the auto-split button."""
+    if zoomed:
+        return False
+    try:
+        width = int(width)
+        height = int(height)
+    except (TypeError, ValueError):
+        return True
+    if width <= 1 or height <= 1:
+        return True
+    if width >= height:
+        long_side, short_side = width, height
+    else:
+        long_side, short_side = height, width
+    return (long_side >= HEADER_SPLIT_MIN_LONG_PX and
+            short_side >= HEADER_SPLIT_MIN_SHORT_PX)
+
+
 # pylint: disable-msg=R0904
 class Window(Container, Gtk.Window):
     """Class implementing a top-level Terminator window"""
@@ -631,14 +658,20 @@ class Window(Container, Gtk.Window):
         menu = self._header_button(
             ('open-menu-symbolic', 'view-more-symbolic'),
             _('Terminal menu'), self._on_header_menu)
+        split = self._header_button(
+            ('view-dual-symbolic', 'terminator_horiz'),
+            _('Split automatically'), self._on_header_split_auto)
         # pack_end: first packed sits next to the window buttons.
         # A slot keeps the 24px button from being stretched to the bar.
+        # Right side, left to right: find, auto-split, menu.
         bar.pack_start(self._header_slot(new_tab))
         bar.pack_end(self._header_slot(menu))
+        bar.pack_end(self._header_slot(split))
         bar.pack_end(self._header_slot(find))
         self._header_new_tab = new_tab
         self._header_tab_panel = new_tab
         self._header_find = find
+        self._header_split = split
         self._header_menu = menu
         self._header_bar = bar
         self.set_titlebar(bar)
@@ -653,12 +686,25 @@ class Window(Container, Gtk.Window):
         if not getattr(self, '_header_title_bound', False):
             self.connect('notify::title', self._sync_header_title)
             self._header_title_bound = True
+        if not getattr(self, '_header_split_bound', False):
+            try:
+                self.connect('size-allocate', self._sync_header_auto_split)
+            except Exception:
+                pass
+            try:
+                self.connect('notify::term-zoomed',
+                             self._sync_header_auto_split)
+            except Exception:
+                pass
+            self._header_split_bound = True
+        self._sync_header_auto_split()
 
     def _remove_header_bar(self):
         if getattr(self, '_header_bar', None) is None:
             return
         self.set_titlebar(None)
         self._header_bar = None
+        self._header_split = None
 
     def _sync_header_title(self, window, _pspec=None):
         """Copy the window title onto the header bar.
@@ -827,6 +873,56 @@ class Window(Container, Gtk.Window):
         term = self._header_terminal()
         if term is not None and hasattr(term, 'popup_menu'):
             term.popup_menu(button, anchor=button, skip_link_check=True)
+
+    def _on_header_split_auto(self, _button):
+        """Split the focused pane the same way as the Split Auto menu item."""
+        term = self._header_terminal()
+        if term is None or not hasattr(term, 'emit'):
+            return
+        try:
+            if term.is_zoomed():
+                return
+        except Exception:
+            pass
+        cwd = None
+        try:
+            cwd = term.get_cwd()
+        except Exception:
+            cwd = None
+        term.emit('split-auto', cwd)
+
+    def _sync_header_auto_split(self, *_args):
+        """Show the auto-split button only while the layout is large enough."""
+        btn = getattr(self, '_header_split', None)
+        if btn is None:
+            return
+        slot = None
+        try:
+            slot = btn.get_parent()
+        except Exception:
+            slot = None
+        target = slot if slot is not None else btn
+        try:
+            alloc = self.get_allocation()
+            width = alloc.width
+            height = alloc.height
+        except Exception:
+            width, height = 0, 0
+        zoomed = False
+        try:
+            zoomed = bool(self.is_zoomed())
+        except Exception:
+            zoomed = False
+        visible = header_auto_split_visible(width, height, zoomed)
+        try:
+            target.set_no_show_all(not visible)
+        except Exception:
+            pass
+        try:
+            if target.get_visible() != visible:
+                target.set_visible(visible)
+        except Exception:
+            pass
 
     def set_hidden(self, value):
         """Set the visibility of the window from the supplied value"""
@@ -1041,6 +1137,7 @@ class Window(Container, Gtk.Window):
         if bar is not None:
             bar.show_all()
         self._sync_tab_panel_button()
+        self._sync_header_auto_split()
         self.present()
 
         #Window must be shown, then hidden for the hotkeys to be registered

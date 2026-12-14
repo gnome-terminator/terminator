@@ -2188,8 +2188,8 @@ class PrefsEditor:
         """Refresh the terminals status and update"""
         from .session import strip_live_ids
         terminator = Terminator()
-        # Round-2 P1-3: no live uuids in a layout (see save-as-layout)
-        current_layout = strip_live_ids(terminator.describe_layout())
+        # Match pane settings against the live tree, then drop runtime ids.
+        current_layout = terminator.describe_layout()
 
         guiget = self.builder.get_object
         treeview = guiget('layoutlist')
@@ -2197,19 +2197,26 @@ class PrefsEditor:
         (model, rowiter) = selected.get_selected()
         name = model.get_value(rowiter, 0)
 
-        config_layout  = self.config.base.get_layout(name)
+        config_layout = self.config.base.get_layout(name)
         dbg("layout from terminator:(%s)" % current_layout)
         dbg("layout from config:(%s)" % config_layout)
 
-        self.config.copy_layout_item(config_layout, current_layout, 'directory')
-        self.config.copy_layout_item(config_layout, current_layout, 'command')
-        self.config.copy_layout_item(config_layout, current_layout, 'profile')
+        self.config.preserve_layout_pane_settings(config_layout, current_layout)
+        strip_live_ids(current_layout)
         dbg("updated layout from terminator:(%s)" % current_layout)
 
-        if self.config.replace_layout(name, current_layout):
-            treeview.set_cursor(model.get_path(rowiter), column=treeview.get_column(0), start_editing=False)
-        self.config.save()
-        self.layouteditor.set_layout(name)
+        editor = self.layouteditor
+        held = getattr(editor, '_updating_profiles', False)
+        editor._updating_profiles = True
+        try:
+            if self.config.replace_layout(name, current_layout):
+                treeview.set_cursor(model.get_path(rowiter),
+                                    column=treeview.get_column(0),
+                                    start_editing=False)
+            self.config.save()
+            editor.set_layout(name)
+        finally:
+            editor._updating_profiles = held
 
     def on_layoutremovebutton_clicked(self, _button):
         """Remove a layout from the list"""
@@ -2849,6 +2856,8 @@ class LayoutEditor:
 
     def on_layout_profile_command_activate(self, widget):
         """A new command has been entered for this item"""
+        if getattr(self, '_updating_profiles', False):
+            return
         command = widget.get_text()
         layout = self.config.layout_get_config(self.layout_name)
         layout[self.layout_item]['command'] = command
@@ -2856,6 +2865,8 @@ class LayoutEditor:
 
     def on_layout_profile_workingdir_activate(self, widget):
         """A new working directory has been entered for this item"""
+        if getattr(self, '_updating_profiles', False):
+            return
         workdir = os.path.expanduser(widget.get_text())
         layout = self.config.layout_get_config(self.layout_name)
         layout[self.layout_item]['directory'] = workdir

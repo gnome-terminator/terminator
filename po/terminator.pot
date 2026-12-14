@@ -1614,6 +1614,10 @@ msgstr ""
 msgid "Split automatically"
 msgstr ""
 
+#: ../terminatorlib/container.py
+msgid "Pane too small"
+msgstr ""
+
 #: ../terminatorlib/prefseditor.py:160
 msgid "Split horizontally"
 msgstr ""

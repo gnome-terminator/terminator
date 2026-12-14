@@ -492,7 +492,10 @@ Split the current terminal vertically. +
 Default value: *<Ctrl><Shift>E*
 
 *split_auto*::
-Split the current terminal automatically, along the longer side. +
+Split the current terminal along its longer side. If the estimated size of
+either pane is below 30 columns or 8 rows at the current font size, a brief
+message appears and the layout stays unchanged. To split anyway, use
+*split_horiz* or *split_vert*. +
 Default value: *<Ctrl><Shift>A*
 
 *balance_panes*::

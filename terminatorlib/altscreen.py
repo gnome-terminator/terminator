@@ -217,12 +217,29 @@ def scrollbar_should_show(position, scrollable, forced=None,
     return False
 
 
+def _wchan_is_do_wait(pid):
+    """True only when ``/proc/<pid>/wchan`` is exactly ``do_wait``.
+
+    Idle readline (including with background jobs) is ``do_select``.
+    A failed read is not a wait: callers keep the previous answer.
+    """
+    try:
+        with open('/proc/%d/wchan' % pid) as fh:
+            return fh.read().strip() == 'do_wait'
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def foreground_busy(pty_fd, child_pid, is_shell=is_shell_pid):
     """Is something other than the idle shell in the PTY foreground?
 
     Returns True/False, or None when it cannot be determined.
     A child that is not a shell at all (custom command such as ``htop``)
     counts as busy even when it owns the foreground.
+    With job control off (``set +m``) the foreground group stays the
+    shell's. Idle readline blocks in ``do_select``; a waited-for child
+    blocks the shell in ``do_wait``. A failed ``wchan`` read keeps the
+    old answer: that shell is idle.
     """
     if pty_fd is None or pty_fd < 0 or not child_pid or child_pid < 0:
         return None
@@ -238,6 +255,11 @@ def foreground_busy(pty_fd, child_pid, is_shell=is_shell_pid):
     shell = is_shell(child_pid)
     if shell is None:
         return None
+    # Same process group as the shell. do_wait means a foreground child
+    # (job control off). Anything else, including a failed read, is the
+    # idle shell.
+    if shell and _wchan_is_do_wait(child_pid):
+        return True
     return not shell
 
 
@@ -534,6 +556,32 @@ class AltScreenScrollbar(object):
             return pty.get_fd() if pty is not None else None
         except Exception:
             return None
+
+    def collapsed_busy(self):
+        """True when the adjustment is collapsed and the foreground is busy.
+
+        Read-only. A scrollback flush can land during the debounce, before
+        ``evaluate`` opens an episode. This does not change the detector,
+        the latch, or the scrollbar. The adjustment is checked first so a
+        normal screen does not probe the foreground.
+        """
+        adj = self._adj
+        if adj is None:
+            try:
+                adj = self.terminal.vte.get_vadjustment()
+            except Exception:
+                return False
+        try:
+            if not adjustment_collapsed(adj.get_lower(), adj.get_upper(),
+                                        adj.get_page_size()):
+                return False
+        except Exception:
+            return False
+        try:
+            return foreground_busy(
+                self._pty_fd(), getattr(self.terminal, 'pid', None)) is True
+        except Exception:
+            return False
 
     def evaluate(self):
         adj = self._adj or self.terminal.vte.get_vadjustment()

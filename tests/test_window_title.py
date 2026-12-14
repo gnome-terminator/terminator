@@ -1,4 +1,4 @@
-# 验收：TX-08.1、TX-08.2。
+# 验收：TX-08.1、TX-08.2、TX-13.1、TX-13.2、TX-13.3。
 """Tests for top-level window title ownership and coalescing (WindowTitle)."""
 
 import os
@@ -399,7 +399,9 @@ def test_header_bar_matches_gnome_terminal_actions():
         _on_header_new_tab = Window._on_header_new_tab
         _on_header_tab_panel_toggled = Window._on_header_tab_panel_toggled
         _on_header_find = Window._on_header_find
+        _on_header_split_auto = Window._on_header_split_auto
         _on_header_menu = Window._on_header_menu
+        _sync_header_auto_split = Window._sync_header_auto_split
 
         def set_titlebar(self, bar):
             self.installed = bar
@@ -416,7 +418,14 @@ def test_header_bar_matches_gnome_terminal_actions():
     assert host._header_bar.get_show_close_button() is True
     assert host._header_new_tab.get_parent() is not None
     assert host._header_find.get_parent() is not None
+    assert host._header_split.get_parent() is not None
     assert host._header_menu.get_parent() is not None
+    # pack_end order: menu, then auto-split, then find. The split button
+    # sits immediately left of the menu. TX-13.1
+    children = list(host._header_bar.get_children())
+    assert children[1] is host._header_menu.get_parent()
+    assert children[2] is host._header_split.get_parent()
+    assert children[3] is host._header_find.get_parent()
 
     skipped = Host()
     skipped._borderless = True
@@ -427,12 +436,24 @@ def test_header_bar_matches_gnome_terminal_actions():
         def __init__(self):
             self.searched = False
             self.menu = None
+            self.split = None
+            self.zoomed = False
+            self.cwd = '/tmp/pane'
 
         def key_search(self):
             self.searched = True
 
         def popup_menu(self, widget, anchor=None, skip_link_check=False):
             self.menu = (widget, anchor, skip_link_check)
+
+        def get_cwd(self):
+            return self.cwd
+
+        def is_zoomed(self):
+            return self.zoomed
+
+        def emit(self, signal, cwd):
+            self.split = (signal, cwd)
 
     class Win(object):
         def __init__(self):
@@ -448,8 +469,15 @@ def test_header_bar_matches_gnome_terminal_actions():
     win = Win()
     Window._on_header_find(win, None)
     Window._on_header_menu(win, 'menu-button')
+    Window._on_header_split_auto(win, None)
     assert win.term.searched is True
     assert win.term.menu == ('menu-button', 'menu-button', True)
+    # TX-13.2: same signal as the Split Auto menu item.
+    assert win.term.split == ('split-auto', '/tmp/pane')
+    win.term.split = None
+    win.term.zoomed = True
+    Window._on_header_split_auto(win, None)
+    assert win.term.split is None
 
     class NB(object):
         def __init__(self):
@@ -485,6 +513,67 @@ def test_header_bar_matches_gnome_terminal_actions():
     assert panel.nb.shown is True
 
 
+def test_header_auto_split_hides_on_a_very_small_layout():
+    """TX-13.3: a very small layout, or a zoomed pane, drops the button."""
+    from terminatorlib.window import Window, header_auto_split_visible
+
+    assert header_auto_split_visible(800, 600) is True
+    assert header_auto_split_visible(480, 200) is True
+    assert header_auto_split_visible(200, 480) is True
+    assert header_auto_split_visible(400, 300) is False
+    assert header_auto_split_visible(900, 160) is False
+    assert header_auto_split_visible(1, 1) is True
+    assert header_auto_split_visible(800, 600, zoomed=True) is False
+
+    class Slot(object):
+        def __init__(self):
+            self.visible = True
+            self.no_show_all = False
+
+        def get_visible(self):
+            return self.visible
+
+        def set_visible(self, value):
+            self.visible = bool(value)
+
+        def set_no_show_all(self, value):
+            self.no_show_all = bool(value)
+
+    class Btn(object):
+        def __init__(self):
+            self.parent = Slot()
+
+        def get_parent(self):
+            return self.parent
+
+    class Host(object):
+        def __init__(self, width, height, zoomed=False):
+            self._header_split = Btn()
+            self.width = width
+            self.height = height
+            self.zoomed = zoomed
+
+        def get_allocation(self):
+            return self
+
+        def is_zoomed(self):
+            return self.zoomed
+
+    small = Host(400, 300)
+    Window._sync_header_auto_split(small)
+    assert small._header_split.parent.visible is False
+    assert small._header_split.parent.no_show_all is True
+
+    large = Host(800, 600)
+    Window._sync_header_auto_split(large)
+    assert large._header_split.parent.visible is True
+    assert large._header_split.parent.no_show_all is False
+
+    zoomed = Host(800, 600, zoomed=True)
+    Window._sync_header_auto_split(zoomed)
+    assert zoomed._header_split.parent.visible is False
+
+
 def test_header_title_sync_does_not_recurse():
     """notify::title must not loop with HeaderBar.set_title."""
     from gi.repository import Gtk
@@ -497,8 +586,10 @@ def test_header_title_sync_does_not_recurse():
         _on_header_new_tab = Window._on_header_new_tab
         _on_header_tab_panel_toggled = Window._on_header_tab_panel_toggled
         _on_header_find = Window._on_header_find
+        _on_header_split_auto = Window._on_header_split_auto
         _on_header_menu = Window._on_header_menu
         _sync_header_title = Window._sync_header_title
+        _sync_header_auto_split = Window._sync_header_auto_split
 
     win = Host()
     Window._install_header_bar(win)

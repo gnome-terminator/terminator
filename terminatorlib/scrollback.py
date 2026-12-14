@@ -369,7 +369,15 @@ def in_alt_screen(terminal):
         # cache, any collapsed+busy episode is enough: a TUI started in a
         # fresh terminal must not be cached as "history" either.  Deferring
         # only keeps the previous cache until the screen expands again.
-        return bool(det.active is True or det.episode_start is not None)
+        if det.active is True or det.episode_start is not None:
+            return True
+        # Flush can arrive before the debounced evaluate() records the
+        # episode. Same collapsed+busy observation, without touching the
+        # detector or the scrollbar latch.
+        blocked = getattr(alt, 'collapsed_busy', None)
+        if not callable(blocked):
+            return False
+        return bool(blocked())
     except Exception:
         return False
 
