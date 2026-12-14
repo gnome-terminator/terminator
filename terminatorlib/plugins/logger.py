@@ -42,14 +42,14 @@ class Logger(plugin.MenuItem):
     def write_content(self, terminal, row_start, col_start, row_end, col_end):
         """ Final function to write a file """
         if self.vte_version < 72:
-            content = terminal.get_text_range(row_start, col_start, row_end, col_end,
-                                          lambda *a: True)
+            from terminatorlib.scrollback import legacy_get_text_range
+            content = legacy_get_text_range(
+                terminal, row_start, col_start, row_end, col_end)
         else:
             content = terminal.get_text_range_format(Vte.Format.TEXT,row_start, col_start, row_end, col_end)
         content = content[0]
         fd = self.loggers[terminal]["fd"]
-        # Don't write the last char which is always '\n'
-        fd.write(content[:-1])
+        fd.write(content)
         self.loggers[terminal]["col"] = col_end
         self.loggers[terminal]["row"] = row_end
 
