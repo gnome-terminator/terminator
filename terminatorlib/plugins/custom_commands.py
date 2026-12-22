@@ -117,15 +117,28 @@ class CustomCommandsMenu(plugin.MenuItem):
         focus_term = cur_win.get_focussed_terminal()
         tmp_file   = os.path.join(os.sep, 'tmp', 'term_cmd')
         command    = 'fc -n -l -1 -1 > ' + tmp_file + '; #bookmark last cmd\n'
+
+        # a file left by an earlier try that timed out is not our answer
+        if os.path.exists(tmp_file):
+            os.remove(tmp_file)
+
         focus_term.vte.feed_child(str(command).encode("utf-8"))
 
+        # The shell never runs the command when another program (ssh, vim,
+        # less, ...) has the terminal, so wait at most about two seconds.
         fsz     = 0
         count   = 0
-        while not (count == 2 or fsz):
+        waited  = 0
+        while not (count == 2 or fsz) and waited < 20:
             time.sleep(0.1)
+            waited += 1
             if os.path.exists(tmp_file):
                 fsz = os.path.getsize(tmp_file)
                 count += 1
+
+        if not os.path.exists(tmp_file):
+            dbg('no answer from the shell, last command unknown')
+            return ''
 
         last_cmd   = None
         try:
