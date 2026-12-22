@@ -1121,6 +1121,12 @@ class Terminal(Gtk.VBox):
             middle_click = [self.paste_clipboard, (not self.config['putty_paste_style_source_clipboard'], True)]
             right_click = [self.popup_menu, (widget, event)]
 
+        # GDK reports a quick second click as BUTTON_PRESS followed by
+        # _2BUTTON_PRESS (and a third one adds _3BUTTON_PRESS). Only the
+        # initial press should paste or show the menu, otherwise a quick
+        # double middle click pastes three times.
+        single_press = event.type == Gdk.EventType.BUTTON_PRESS
+
         # Ctrl-click event here.
         if event.button == self.MOUSEBUTTON_LEFT:
             # Ctrl+leftclick on a URL should open it. Only the initial press
@@ -1156,10 +1162,10 @@ class Terminal(Gtk.VBox):
                     gtk_settings=Gtk.Settings().get_default()
                     primary_state = gtk_settings.get_property('gtk-enable-primary-paste')
                     gtk_settings.set_property('gtk-enable-primary-paste',  False)
-                    if not Vte.Terminal.do_button_press_event(self.vte, event):
+                    if not Vte.Terminal.do_button_press_event(self.vte, event) and single_press:
                         middle_click[0](*middle_click[1])
                     gtk_settings.set_property('gtk-enable-primary-paste', primary_state)
-                else:
+                elif single_press:
                     middle_click[0](*middle_click[1])
                 return True
             return Vte.Terminal.do_button_press_event(self.vte, event)
@@ -1168,9 +1174,9 @@ class Terminal(Gtk.VBox):
             # plus either the app is not interested in mouse events or Shift is pressed
             if event.get_state() & Gdk.ModifierType.CONTROL_MASK == 0:
                 if event.get_state() & Gdk.ModifierType.SHIFT_MASK == 0:
-                    if not Vte.Terminal.do_button_press_event(self.vte, event):
+                    if not Vte.Terminal.do_button_press_event(self.vte, event) and single_press:
                         right_click[0](*right_click[1])
-                else:
+                elif single_press:
                     right_click[0](*right_click[1])
                 return True
         return False
